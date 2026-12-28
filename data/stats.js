@@ -1,0 +1,1 @@
+window.NHX=window.NHX||{};window.NHX.D=window.NHX.D||{};window.NHX.D.stats={"formulas":314,"herbs":463,"acupoints":401,"acuRx":381,"pen":29,"ear":50,"dis":48,"cases":1257,"yian":410,"classics":1728,"crit":7};
