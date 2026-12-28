@@ -531,22 +531,79 @@
   /* ---------- 症状匹配与打分 ---------- */
   function norm(s) { return String(s || '').replace(/\s+/g, ''); }
 
-  /* 自由文本 → 命中症状 keys */
-  E.extractSymptoms = function (text) {
-    var t = norm(text), hits = [];
-    if (!t) return hits;
-    Object.keys(E.symIndex).forEach(function (k) {
-      if (t.indexOf(norm(k)) >= 0) hits.push(k);
+  /* ---- 否定语义：以「分句」为单位判断否定范围 ----
+     能处理：
+       没有 A、B、C          前置否定，作用于顿号/和 并列的整串
+       不 A，也不 B           各分句分别否定
+       A、B、C 都没有         后置否定，作用于整串并列项
+       没有胸痛但胸闷          转折词切断否定范围
+     做法：先按标点和转折词切成小句；小句内从左到右扫描——
+       命中否定词 → 否定状态开启，直到小句结束；
+       命中症状词（含口语别名）→ 按当前状态记为 阳性 / 否定；
+       症状词自带「不 / 无」的（不渴、无汗、不恶寒反恶热、小便不利…）优先整体匹配，不会被当成否定词；
+       小句末尾有「都没有 / 均无 / 也不见」这类后置否定 → 该小句阳性全部改判否定。 */
+  var CLAUSE_RE = /[，,。；;！!？?\n\r]+|(?:但是|可是|不过|然而|只是|只有|却|反而|但)/;
+  function splitClauses(t) {
+    return String(t || '').split(CLAUSE_RE).map(function (s) { return norm(s); }).filter(function (s) { return s.length > 0; });
+  }
+  /* 否定词（长的在前，避免「没有」被拆成「没」） */
+  var NEG_WORDS = ['从来没有出现过', '从来没有出现', '从来没有过', '从来没有', '一直没有', '没有出现过', '没有出现', '并没有出现', '并没有', '并没', '并无出现', '并无', '没有任何', '没有', '没', '无', '不', '未', '从未', '从不', '不曾', '未曾', '未见', '未出现', '不会', '不大会', '不用', '无需', '谈不上', '算不上', '不算'].sort(function (a, b) { return b.length - a.length; });
+  /* 小句末尾的后置否定：「A、B、C 都没有」 */
+  var TAIL_NEG = /^(也|都|全|均|皆|一点|一点也|完全|根本|从来|一直|目前|现在|平时|向来|本来|均未|都未|也未|尚未)*\s*(都没有|也没有|都没有出现|没有出现|没有|没|无|未见|未出现|未曾|不曾|从未|从来没有|一直没有|全无|均无|皆无|都不见|都不|都没|也没|都无|也无|均未见|均未|都未|也未|未见异常|均未见异常)(出现过|出现|发生|过|见|的)?(任何)?(异常)?(了)?$/;
+
+  function matchAt(c, i, words) {
+    for (var k = 0; k < words.length; k++) {
+      var w = words[k].w;
+      if (c.substr(i, w.length) === w) return words[k];
+    }
+    return null;
+  }
+  /* 单字否定（不/没/无/未）只在后面紧跟症状词时才算否定，避免「不舒服」「无力」之类误伤整句；
+     另排除「不错 / 不少 / 不但 / 不过 / 不管 / 不论 / 不停 / 不断 / 无论」这类固定词 */
+  var NOT_NEG_NEXT = /^(错|少|但|过|管|论|停|断|久|仅|光|只|如|用|必|止|晓得)/;
+  function matchNeg(c, i, words) {
+    for (var k = 0; k < NEG_WORDS.length; k++) {
+      var w = NEG_WORDS[k];
+      if (c.substr(i, w.length) !== w) continue;
+      if (w.length === 1) {
+        if (w === '无' && /^无论/.test(c.slice(i))) return null;
+        if (w === '不' && NOT_NEG_NEXT.test(c.slice(i + 1))) return null;
+        var found = false;
+        for (var j = i + 1, end = Math.min(c.length, i + 5); j < end; j++) { if (matchAt(c, j, words)) { found = true; break; } }
+        if (!found) return null;
+      }
+      return w;
+    }
+    return null;
+  }
+  /* 扫描一段文本 → [{k, w, pos, neg}]；words = [{w, k}] 按词长降序 */
+  function scanText(text, words) {
+    var out = [];
+    splitClauses(text).forEach(function (c) {
+      var i = 0, negState = false, lastEnd = 0, local = [];
+      while (i < c.length) {
+        var hit = matchAt(c, i, words);
+        if (hit) { local.push({ k: hit.k, w: hit.w, pos: i, neg: negState }); i += hit.w.length; lastEnd = i; continue; }
+        var nw = matchNeg(c, i, words);
+        if (nw) { negState = true; i += nw.length; continue; }
+        i++;
+      }
+      if (local.length && TAIL_NEG.test(c.slice(lastEnd))) local.forEach(function (x) { x.neg = true; });
+      out = out.concat(local);
     });
-    /* 常见同义扩展 */
-    var alias = {
-      '怕冷': '恶寒', '畏寒': '恶寒', '怕风': '恶风', '不出汗': '无汗', '没有汗': '无汗', '没汗': '无汗', '无汗出': '无汗',
+    return out;
+  }
+
+  /* 常见同义扩展（口语说法） */
+  var SYM_ALIAS = {
+      '怕冷': '恶寒', '畏寒': '恶寒', '怕风': '恶风', '不出汗': '无汗', '没有汗': '无汗', '没汗': '无汗', '无汗出': '无汗', '没有出汗': '无汗', '没出汗': '无汗',
       '脖子僵硬': '头项强痛', '脖子僵': '头项强痛', '颈项僵硬': '头项强痛', '颈项强痛': '头项强痛', '后颈僵': '头项强痛',
       '关节痛': '身痛', '浑身痛': '身痛', '浑身疼': '身痛', '全身痛': '身痛', '全身疼': '身痛', '一身疼': '身痛', '身体疼': '身痛',
       '发高烧': '发热', '高烧': '发热', '发烧': '发热', '低烧': '发热', '烧到': '发热',
       '忽冷忽热': '往来寒热', '寒热往来': '往来寒热', '手脚冰凉': '手足厥冷', '四肢厥冷': '手足厥冷',
       '四肢冰冷': '手足厥冷', '拉肚子': '下利', '腹泻': '下利', '大便稀': '大便稀溏',
-      '睡不着': '失眠', '睡不好': '失眠', '没胃口': '食不下', '吃不下': '食不下',
+      '睡不着': '失眠', '睡不好': '失眠', '没胃口': '食不下', '没有胃口': '食不下', '吃不下': '食不下', '不想吃饭': '食不下',
+      '胸口闷': '胸闷', '心口闷': '胸闷', '胸口痛': '胸痛', '心口痛': '胸痛', '胸口疼': '胸痛',
       '口渴想喝热水': '渴不欲饮', '想喝热水': '渴不欲饮', '爱喝热水': '渴不欲饮', '怕热': '不恶寒反恶热',
       '出汗多': '汗出', '自汗': '汗出', '盗汗': '汗出', '头晕': '目眩', '眩晕': '目眩',
       '心慌': '心悸', '胸闷气短': '胸闷', '喘不上气': '气短', '咳嗽有痰': '咳喘',
@@ -567,10 +624,34 @@
       '心慌慌': '心悸', '心跳快': '心动悸', '心里烦': '烦躁', '心烦': '烦躁',
       '没力气': '乏力', '没劲': '乏力', '犯困': '但欲寐', '老想睡': '但欲寐',
       '手脚发热': '手足烦热', '手心热': '手足烦热', '一阵冷一阵热': '往来寒热'
-    };
-    Object.keys(alias).forEach(function (k) {
-      if (t.indexOf(k) >= 0 && hits.indexOf(alias[k]) < 0) hits.push(alias[k]);
+  };
+
+  /* 症状词表（键名 + 别名，长的优先） */
+  var symWordsCache = null;
+  function symWords() {
+    if (symWordsCache) return symWordsCache;
+    var map = {};
+    Object.keys(E.symIndex).forEach(function (k) { map[norm(k)] = k; });
+    Object.keys(SYM_ALIAS).forEach(function (a) { var w = norm(a); if (!map[w]) map[w] = SYM_ALIAS[a]; });
+    symWordsCache = Object.keys(map).map(function (w) { return { w: w, k: map[w] }; }).sort(function (a, b) { return b.w.length - a.w.length; });
+    return symWordsCache;
+  }
+
+  /* 自由文本 → 命中症状 keys（否定句里的症状记入 .negated 并从命中里剔除）
+     返回数组，数组上另挂两个属性：
+       .negated  被否定而排除的症状 keys（供页面提示「已按否定处理」）
+       .clauses  分句结果，便于调试 */
+  E.extractSymptoms = function (text) {
+    var raw = String(text == null ? '' : text);
+    var hits = [], neg = [];
+    hits.negated = neg; hits.clauses = splitClauses(raw);
+    if (!norm(raw)) return hits;
+    scanText(raw, symWords()).forEach(function (m) {
+      if (m.neg) { if (neg.indexOf(m.k) < 0) neg.push(m.k); }
+      else if (hits.indexOf(m.k) < 0) hits.push(m.k);
     });
+    if (neg.length) hits = hits.filter(function (h) { return neg.indexOf(h) < 0; });
+    hits.negated = neg;
     return hits;
   };
 
@@ -631,8 +712,45 @@
     return n / toks.length;
   };
 
+  /* 检索用文本：把「没有 / 不」否定掉的症状片段从查询里去掉，
+     免得「没有胸闷、胸痛和大汗，就是有点咳嗽」拿胸痛、大汗去检索，答案跑偏。
+     只影响检索关键词，不改用户原话，也不动安全判定（安全判定独立走 scanText）。 */
+  E.searchText = function (q) {
+    var raw = String(q == null ? '' : q), words = symWords();
+    if (!raw) return raw;
+    var out = [], touched = false;
+    splitClauses(raw).forEach(function (c) {
+      var i = 0, negState = false, seg = [], lastEnd = 0, symSeen = false, negSym = false;
+      while (i < c.length) {
+        var hit = matchAt(c, i, words);
+        if (hit) {
+          symSeen = true; lastEnd = i + hit.w.length;
+          if (negState) { negSym = true; i += hit.w.length; continue; }
+          seg.push(hit.w); i += hit.w.length; continue;
+        }
+        var nw = matchNeg(c, i, words);
+        if (nw) { negState = true; i += nw.length; continue; }
+        if (!negState) seg.push(c.charAt(i));
+        i++;
+      }
+      /* 后置否定：「胸痛、胸闷都没有」→ 该小句整句丢弃（整串并列项都被否定） */
+      if (symSeen && TAIL_NEG.test(c.slice(lastEnd))) { touched = true; return; }
+      if (!negSym) { out.push(c); return; }   /* 不含被否定症状的小句：原样保留，不改检索词 */
+      touched = true;
+      var s = seg.join('');
+      s = s.replace(/(就是|只是|有点|有些|一点儿|一点|感觉|好像|似乎|可能|大概|一直|经常|总是|最近|平时|现在|我|的|了|呢|啊|吗|吧)/g, '');
+      s = s.replace(/[和与及、也都还有]+/g, ' ').trim();
+      if (s) out.push(s);
+    });
+    /* 全句没有任何被否定的症状：原样返回，普通提问的检索效果完全不变 */
+    if (!touched) return raw;
+    /* 全部内容都被否定时返回空串，调用方据此不再拿被否定词去检索 */
+    return out.join(' ').replace(/(就是|只是|有点|有些|一点儿|一点|感觉|好像|似乎|可能|大概|一直|经常|总是|最近|平时|现在)/g, ' ').replace(/\s+/g, ' ').trim();
+  };
+
   E.search = function (q, opts) {
     opts = opts || {};
+    q = E.searchText(q);
     var toks = E.tokenize(q), qn = norm(q);
     var out = { q: q, formulas: [], cases: [], clauses: [], yian: [], total: 0 };
     if (!toks.length) return out;
@@ -701,14 +819,82 @@
   var SRC_NAME = { c_shanghan: '《伤寒论》', c_jingui: '《金匮要略》', c_neijing: '《黄帝内经》', c_bencao: '《神农本草经》', c_zhenjiu: '《针灸讲义》', c_guji: '《针灸古籍》' };
   function clip(s, n) { s = String(s == null ? '' : s).replace(/[#>*`|]/g, ' ').replace(/^[\s]*[一二三四五六七八九十百千零〇]+、\s*/, '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; }
 
-  /* 危重红线快速识别：命中则返回对应红线条目（含警示与处置），未命中原样返回 null */
-  function redlineHit(q) {
-    var t = String(q || '');
-    if (/胸痛|胸口痛|胸闷|心口痛|胸口闷/.test(t) && /大汗|冷汗|出大汗|出汗|放射|左臂|下颌/.test(t)) return E.redlines[0];
-    if (/半身不遂|口眼歪斜|言语不清|意识改变|中风|嘴歪|说话不清/.test(t) && /突发|突然|刚才|现在|一下/.test(t)) return E.redlines[1];
-    if (/大出血|意识不清|抽搐|剧烈腹痛|脉微欲绝|吐血|便血/.test(t)) return E.redlines[2];
+  /* ---------- 统一安全入口：辨证页面（勾选）与问答（文字）共用同一套风险规则 ---------- */
+  E.RL_CHEST = { t: '胸痛', d: '胸痛原因很多——心梗、肺栓塞、主动脉夹层都可能以此为首发，先去医院排除急症，再谈辨证' };
+  E.RL_CHEST_M = { t: '胸闷', d: '突发或持续的胸闷，先排除心脏与肺部急症，再谈辨证' };
+  E.RL_DYSPNEA = { t: '呼吸困难', d: '突发或加重的呼吸困难可能是心肺急症（哮喘急性发作、肺栓塞、心衰等）→ 立即就医或拨打 120' };
+  E.RL_BP = { t: '血压明显升高伴不适', d: '头痛、胸闷、视物模糊、肢体无力等 → 立即就医，不要自行加服降压药' };
+  E.REDL_DISC = '以上为关键词初筛，不能替代医生面诊；只要有明显不适或症状加重，请立即就医。';
+
+  /* 风险关键词：按「组」归并，同一组内任一说法命中即算该组。扫码时同样走分句 + 否定判定 */
+  var RISK_GROUPS = {
+    chest: ['胸痛', '胸口痛', '胸口疼', '心口痛', '胸前痛', '心绞痛', '胸骨后痛', '胸口绞痛'],
+    chestm: ['胸闷', '胸口闷', '心口闷', '胸中憋闷', '胸口憋闷', '胸闷气短'],
+    sweat: ['大汗', '大汗淋漓', '出大汗', '冷汗', '冒冷汗', '虚汗', '汗出', '出汗', '出汗多', '一身汗', '满身汗', '汗如雨下'],
+    rad: ['放射', '左臂', '左肩', '下颌', '后背痛', '放射痛'],
+    breath: ['呼吸困难', '喘不上气', '喘不过气', '喘不过气来', '气促', '憋气', '呼吸不畅', '不能呼吸', '气急', '呼吸急促'],
+    shortness: ['气短', '短气', '气不够用'],
+    syncope: ['晕厥', '晕倒', '昏倒', '眼前发黑', '意识不清', '意识模糊', '昏迷', '不省人事'],
+    stroke: ['半身不遂', '口眼歪斜', '言语不清', '说话不清', '口齿不清', '嘴歪', '偏瘫', '一侧无力', '单侧无力', '肢体无力', '手脚突然没力', '意识改变'],
+    acute: ['大出血', '抽搐', '剧烈腹痛', '脉微欲绝', '吐血', '咳血', '便血', '呕血', '黑便', '持续高热', '高热不退'],
+    sudden: ['突发', '突然', '刚才', '刚刚', '一下', '这会', '这阵', '骤然']
+  };
+  var riskWordCache = null;
+  function riskWords() {
+    if (riskWordCache) return riskWordCache;
+    var map = {};
+    Object.keys(RISK_GROUPS).forEach(function (g) {
+      RISK_GROUPS[g].forEach(function (w) { var k = norm(w); if (!map[k]) map[k] = g; });
+    });
+    riskWordCache = Object.keys(map).map(function (w) { return { w: w, k: map[w] }; }).sort(function (a, b) { return b.w.length - a.w.length; });
+    return riskWordCache;
+  }
+
+  /* 由一组「组标记」给出风险分级；辨证勾选与文字问答都走这里
+       high : 停止方剂推荐，只显示就医提示
+       warn : 结果顶部提示先排除急症，可继续辨证
+       null : 无明显风险 */
+  function classifyRisk(f, text) {
+    var chest = !!f.chest, chestm = !!f.chestm, sweat = !!f.sweat, rad = !!f.rad,
+      breath = !!f.breath, shortness = !!f.shortness, syncope = !!f.syncope, stroke = !!f.stroke, acute = !!f.acute, sudden = !!f.sudden;
+    if (text && /血压\s*(1[89]\d|2\d\d|[3-9]\d\d)|血压很高|高血压危象|血压飙升|血压爆表/.test(text)) return { level: 'high', r: E.RL_BP };
+    if (chest) return { level: 'high', r: (sweat || rad || breath || shortness || syncope) ? E.redlines[0] : E.RL_CHEST };
+    if (chestm) return { level: 'high', r: (sweat || breath || shortness || syncope) ? E.redlines[0] : E.RL_CHEST_M };
+    if (stroke) return { level: 'high', r: E.redlines[1] };
+    if (breath) return { level: 'high', r: (syncope || sudden) ? E.redlines[0] : E.RL_DYSPNEA };
+    if (acute) return { level: 'high', r: E.redlines[2] };
+    if (syncope) return { level: 'high', r: E.redlines[2] };
+    if (f.warnKey) return { level: 'warn', r: f.warnKey };
     return null;
   }
+
+  /* 文字 → 风险分级（先按分句判否定，再做规则判定）
+     「没有胸闷、胸痛和大汗」不会触发；「我突然胸痛」会触发。 */
+  E.safetyText = function (q) {
+    var s = scanText(String(q || ''), riskWords());
+    var f = {};
+    s.forEach(function (m) { if (!m.neg) f[m.k] = true; });
+    var t = String(q || '');
+    return classifyRisk(f, t);
+  };
+  /* 兼容旧接口：命中高危返回条对象，否则 null */
+  E.redlineHit = function (q) { var r = E.safetyText(q); return r && r.level === 'high' ? r.r : null; };
+
+  /* 勾选症状 → 风险分级（与 E.safetyText 同一套规则） */
+  E.riskBySymptoms = function (keys) {
+    var set = {}; (keys || []).forEach(function (k) { set[k] = true; });
+    var f = {
+      chest: !!set['胸痛'], chestm: !!set['胸闷'],
+      sweat: !!(set['汗出'] || set['自汗']), shortness: !!set['气短'],
+      syncope: !!set['神昏'], acute: !!(set['脉微欲绝'] || set['便脓血'])
+    };
+    if (!f.warnKey) {
+      if (set['腹痛拒按']) f.warnKey = { t: '腹痛拒按', d: '腹痛拒按多是里实危重之象，先去医院排除急腹症，再谈攻下' };
+      else if (set['呕吐'] && set['食不下']) f.warnKey = { t: '呕吐 · 食不下', d: '持续呕吐、进食即吐，先排除急症与脱水风险' };
+      else if (set['便脓血']) f.warnKey = { t: '便脓血', d: '便下脓血需尽快就医明确病因' };
+    }
+    return classifyRisk(f, null);
+  };
 
   E.composeLocal = function (q, search) {
     var L = [], seed = 0; for (var i = 0; i < q.length; i++) seed += q.charCodeAt(i);
@@ -721,7 +907,7 @@
     var close = E.pick(E.voice.close, seed + 2);
     function P() { for (var k = 0; k < arguments.length; k++) L.push(arguments[k]); }
 
-    var rl = redlineHit(q);
+    var rl = E.redlineHit(q);
     if (rl) {
       P('> **⚠️ 先别急着辨证**：' + rl.t + ' —— ' + rl.d, '');
       P(open + '这种情况**不是在家里辨证开方的**，先打 120 或者马上送急诊，别耽误。' + mid1);
@@ -730,6 +916,10 @@
       P('');
       P('你要是想先了解这类情况在经方里怎么理解，可以问得具体一点，比如「胸痹怎么辨」「中风在六经里怎么分」；但**别拿方子去替代急救**。');
       return L.join('\n');
+    }
+    var softRisk = E.safetyText(q);
+    if (softRisk && softRisk.level === 'warn') {
+      P('> **⚠️ 先排除急症**：' + softRisk.r.t + ' —— ' + softRisk.r.d, '');
     }
 
     /* ===== 路线 0：问两首方/两味药的对比 ===== */

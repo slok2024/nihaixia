@@ -36,7 +36,7 @@
   NHX.pages.jing = {
     title: '经典条文',
     render: function (view, params, query) {
-      q = (query && query.q) ? decodeURIComponent(query.q) : '';
+      q = (query && query.q) ? String(query.q) : '';
       cur = (query && query.src) ? query.src : 'shanghan';
       if (!srcMeta(cur)) cur = 'shanghan';
       limit = 60; openIdx = -1;

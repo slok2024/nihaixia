@@ -75,8 +75,9 @@
       var rl = E.redlines.map(function (x) {
         return '<div class="quote" style="border-left-color:var(--red);background:var(--red-bg);margin-bottom:8px"><b style="color:var(--red)">' + esc(x.t) + '</b><div style="margin-top:3px">' + esc(x.d) + '</div></div>';
       }).join('');
+      var rlNote = '<div class="note" style="margin-top:10px;line-height:1.9">程序里的危重提示是<b>关键词初筛</b>，不是完整的急症识别系统；没被提示到也不代表安全。只要症状来得急、程度重、持续不缓解，或你自己心里觉得不对，就请立即就医或拨打 120。</div>';
       var xf = '<ol style="padding-left:20px;font-size:14px;line-height:2.1;color:var(--ink-2)">' + E.xinfa.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol>';
-      return panel('危重红线 · 立即送医', '这三类情况不要辨证，先送医院', rl) + panel('倪师心法二十条', '', xf);
+      return panel('危重红线 · 立即送医', '这三类情况不要辨证，先送医院', rl + rlNote) + panel('倪师心法二十条', '', xf);
     }
     if (k === 'acu') {
       var a = (D.distilled || {}).acu || '';

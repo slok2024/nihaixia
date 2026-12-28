@@ -272,18 +272,30 @@
       '<span class="chip" data-v="">标准</span><span class="chip" data-v="compact">紧凑</span><span class="chip" data-v="loose">宽松</span></div>' +
       '<label>AI 接口（可选，用于「倪师问答」联网生成）</label>' +
       '<div class="row"><div><input type="text" id="setUrl" placeholder="https://api.openai.com/v1" value="' + esc(s.apiUrl) + '"></div></div>' +
-      '<div class="row" style="margin-top:8px"><div><input type="password" id="setKey" placeholder="API Key（留空则用本地规则引擎）" value="' + esc(s.apiKey) + '"></div></div>' +
+      '<div class="row" style="margin-top:8px"><div style="display:flex;gap:8px;align-items:center"><input type="password" id="setKey" placeholder="API Key（留空则用本地规则引擎）" value="' + esc(s.apiKey) + '" style="flex:1"><button class="btn ghost sm" id="setClearKey" type="button">清除密钥</button></div></div>' +
       '<div class="row" style="margin-top:8px"><div><input type="text" id="setModel" placeholder="模型名，如 qwen-plus / gpt-4o-mini" value="' + esc(s.apiModel) + '"></div></div>' +
-      '<div class="note">不填 Key 时，「倪师问答」使用内置的本地检索与方证推理引擎作答，完全离线可用。填写后，会把你输入的问题与本地检索到的中医资料（会离开本机）发给你指定的大模型接口，由模型组织成倪师口吻的回答。请自行确认该接口的隐私政策。</div>' +
+      '<div class="note">不填 Key 时，「倪师问答」使用内置的本地检索与方证推理引擎作答，完全离线可用。填写后，会把你输入的问题与本地检索到的中医资料（会离开本机）发给你指定的大模型接口，由模型组织成倪师口吻的回答。请自行确认该接口的隐私政策。<br>接口地址须以 https:// 开头；本机调试可用 http://localhost 或 http://127.0.0.1。密钥仅保存在本机浏览器 localStorage，<b>以明文形式保存、未加密</b>，请勿在公用电脑上保存；不使用时可用上方「清除密钥」按钮立即移除。</div>' +
       '<div class="actions"><button class="btn" id="setCancel">取消</button><button class="btn pri" id="setSave">保存</button></div>';
     var m = NHX.modal(html);
+    $('#setClearKey', m).addEventListener('click', function () {
+      $('#setKey', m).value = '';
+      s.apiKey = ''; s.useApi = false; NHX.saveSettings();
+      toast('已清除 API 密钥，联网问答已关闭');
+    });
     function markChips(sel, val) { $$(sel + ' .chip', m).forEach(function (c) { c.classList.toggle('on', (c.getAttribute('data-v') || '') === (val || '')); }); }
     markChips('#setTheme', s.theme); markChips('#setDense', s.dense);
     $$('#setTheme .chip', m).forEach(function (c) { c.addEventListener('click', function () { s.theme = c.getAttribute('data-v'); markChips('#setTheme', s.theme); NHX.saveSettings(); applyTheme(); }); });
     $$('#setDense .chip', m).forEach(function (c) { c.addEventListener('click', function () { s.dense = c.getAttribute('data-v'); markChips('#setDense', s.dense); NHX.saveSettings(); applyDense(); }); });
     $('#setCancel', m).addEventListener('click', NHX.closeModal);
     $('#setSave', m).addEventListener('click', function () {
-      s.apiUrl = $('#setUrl', m).value.trim(); s.apiKey = $('#setKey', m).value.trim(); s.apiModel = $('#setModel', m).value.trim();
+      var u = $('#setUrl', m).value.trim();
+      if (u) {
+        if (!/^https?:\/\//i.test(u)) { toast('接口地址须以 http:// 或 https:// 开头'); return; }
+        var isLocal = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(u);
+        if (!/^https:\/\//i.test(u) && !isLocal) { toast('为了传输安全，接口地址请使用 https://（本机调试可用 http://localhost）'); return; }
+        if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(u)) { toast('接口地址格式不正确，请检查是否写完整'); return; }
+      }
+      s.apiUrl = u; s.apiKey = $('#setKey', m).value.trim(); s.apiModel = $('#setModel', m).value.trim();
       NHX.saveSettings(); NHX.closeModal(); toast('设置已保存');
     });
   };
@@ -318,21 +330,41 @@
     function doSearch() {
       var q = input.value.trim().toLowerCase();
       if (!q) { list.innerHTML = '<div class="pal-empty">输入关键字开始搜索<br><span style="font-size:12px">如：桂枝 ｜ 太阳病 ｜ 失眠 ｜ 足三里</span></div>'; cur = []; return; }
+      /* 先全量扫描完成评分，再做类别配额与排序，避免某一类占满名额导致后面的类目漏检 */
       var hits = [];
-      for (var i = 0; i < items.length && hits.length < 60; i++) {
+      for (var i = 0; i < items.length; i++) {
         var it = items[i];
         var nm = String(it.n).toLowerCase();
         var sc = nm.indexOf(q) === 0 ? 3 : (nm.indexOf(q) >= 0 ? 2 : (String(it.s).toLowerCase().indexOf(q) >= 0 ? 1 : 0));
         if (sc) hits.push({ sc: sc, it: it });
       }
+      if (!hits.length) { list.innerHTML = '<div class="pal-empty">没有找到「' + esc(q) + '」，试试别的关键字</div>'; cur = []; return; }
       hits.sort(function (a, b) { return b.sc - a.sc; });
-      cur = hits.map(function (h) { return { u: h.it.u }; });
-      if (!hits.length) { list.innerHTML = '<div class="pal-empty">没有找到「' + esc(q) + '」，试试别的关键字</div>'; return; }
-      var html = '', lastT = '';
-      hits.slice(0, 40).forEach(function (h) {
-        if (h.it.t !== lastT) { html += '<div class="palette-grp">' + h.it.t + '</div>'; lastT = h.it.t; }
-        var sub = String(h.it.s || '').replace(/<[^>]+>/g, '').slice(0, 46);
-        html += '<div class="pal-item" data-u="' + esc(h.it.u) + '"><span class="t">' + esc(h.it.n) + '</span><span class="s">' + esc(sub) + '</span><span class="tag">' + h.it.t + '</span></div>';
+      /* 统计每类命中总数；每类先各取 12 条，保证四类都露面，剩余名额按分数补满 */
+      var totals = {};
+      hits.forEach(function (h) { totals[h.it.t] = (totals[h.it.t] || 0) + 1; });
+      var PER = 12, LIMIT = 48, picked = [], cnt = {};
+      hits.forEach(function (h) { cnt[h.it.t] = cnt[h.it.t] || 0; if (cnt[h.it.t] < PER) { cnt[h.it.t]++; picked.push(h); } });
+      for (var k = 0; k < hits.length && picked.length < LIMIT; k++) {
+        if (picked.indexOf(hits[k]) < 0) picked.push(hits[k]);
+      }
+      picked = picked.slice(0, LIMIT);
+      /* 显示时按类别分组（保持分数序），组内仍按分数从高到低 */
+      var order = [], grp = {};
+      picked.forEach(function (h) {
+        var t = h.it.t;
+        if (!grp[t]) { grp[t] = []; order.push(t); }
+        grp[t].push(h);
+      });
+      cur = [];
+      var html = '';
+      order.forEach(function (t) {
+        html += '<div class="palette-grp">' + t + ' <span style="font-weight:400;opacity:.6">' + totals[t] + ' 条</span></div>';
+        grp[t].forEach(function (h) {
+          cur.push({ u: h.it.u });
+          var sub = String(h.it.s || '').replace(/<[^>]+>/g, '').slice(0, 46);
+          html += '<div class="pal-item" data-u="' + esc(h.it.u) + '"><span class="t">' + esc(h.it.n) + '</span><span class="s">' + esc(sub) + '</span><span class="tag">' + h.it.t + '</span></div>';
+        });
       });
       list.innerHTML = html;
       $$('.pal-item', list).forEach(function (elm) {

@@ -303,7 +303,7 @@
       if (params && params[0]) { tab = 'acu'; }
       renderTab();
       if (params && params[0]) {
-        var nm = decodeURIComponent(params[0]);
+        var nm = String(params[0]);
         NHX.load('acupoints').then(function () { openAcu(nm); });
       }
     }

@@ -77,17 +77,33 @@
         { role: 'user', content: q }
       ]
     };
-    return fetch(url, {
+    var ctl = null, timer = null;
+    try { ctl = new AbortController(); } catch (e) {}
+    var opt = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + s.apiKey },
       body: JSON.stringify(body)
-    }).then(function (r) {
-      if (!r.ok) throw new Error('接口返回 ' + r.status);
-      return r.json();
-    }).then(function (j) {
-      var c = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-      if (!c) throw new Error('接口无内容');
-      return String(c).trim();
+    };
+    if (ctl) opt.signal = ctl.signal;
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      function ok(v) { if (settled) return; settled = true; if (timer) { clearTimeout(timer); timer = null; } resolve(v); }
+      function fail(err) { if (settled) return; settled = true; if (timer) { clearTimeout(timer); timer = null; } reject(err); }
+      /* 超时：有 AbortController 就中断请求；老浏览器没有就只拒绝 Promise，界面照常恢复 */
+      timer = setTimeout(function () {
+        try { if (ctl) ctl.abort(); } catch (e) {}
+        fail(new Error('接口超时（45 秒），已改用本地推理'));
+      }, 45000);
+      var p;
+      try { p = fetch(url, opt); } catch (e) { fail(e); return; }
+      p.then(function (r) {
+        if (!r.ok) throw new Error('接口返回 ' + r.status);
+        return r.json();
+      }).then(function (j) {
+        var c = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+        if (!c || !String(c).trim()) throw new Error('接口无有效内容');
+        return String(c).trim();
+      }).then(ok, fail);
     });
   }
 
@@ -250,6 +266,19 @@
         setBusy(true);
 
         var t0 = Date.now();
+        function finish(ans) {
+          if (waitEl.parentNode) waitEl.parentNode.removeChild(waitEl);
+          var html = aiHtml(ans.md, ans.res, ans.src);
+          append({ role: 'ai', html: html, text: String(ans.md).slice(0, 4000) });
+          setBusy(false);
+        }
+        /* 本地危重红线先筛一遍：命中就不加载资料、不发远端，立即给就医警示 */
+        var E0 = NHX.engine;
+        if (E0 && E0.redlineHit && E0.redlineHit(q)) {
+          var rlAns = { md: E0.composeLocal(q, { formulas: [], cases: [], clauses: [], yian: [], total: 0 }), res: null, src: '本地安全提示 · 关键词初筛命中，未调用 AI 接口' };
+          finish(rlAns);
+          return;
+        }
         NHX.load('formulas', 'cases', 'yian', 'c_shanghan', 'c_jingui', 'c_neijing', 'c_bencao', 'c_zhenjiu', 'c_guji')
           .then(function () {
             var E = NHX.engine;
@@ -267,12 +296,7 @@
             var wait = Math.max(0, 300 - (Date.now() - t0));
             return new Promise(function (r) { setTimeout(r, wait); }).then(function () { return ans; });
           })
-          .then(function (ans) {
-            if (waitEl.parentNode) waitEl.parentNode.removeChild(waitEl);
-            var html = aiHtml(ans.md, ans.res, ans.src);
-            append({ role: 'ai', html: html, text: String(ans.md).slice(0, 4000) });
-            setBusy(false);
-          })
+          .then(function (ans) { finish(ans); })
           .catch(function (err) {
             if (waitEl.parentNode) waitEl.parentNode.removeChild(waitEl);
             NHX.toast('出错了：' + (err && err.message ? err.message : err));

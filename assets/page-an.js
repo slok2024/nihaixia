@@ -45,14 +45,17 @@
       html += '<div class="dblock"><h3>' + esc(r[0]) + '</h3><div class="md case-md">' + md(r[1]) + '</div></div>';
     });
     /* 关联全文医案 */
-    var rel = (NHX.D.yian || []).filter(function (y) {
-      if (c.d && y.d && String(c.d).slice(0, 10) === String(y.d).slice(0, 10)) return true;
-      if (c.dx && y.b && (String(y.b).indexOf(String(c.dx).slice(0, 4)) >= 0 || String(c.dx).indexOf(String(y.b).slice(0, 4)) >= 0)) return true;
-      return false;
-    }).slice(0, 4);
+    var rel = [];
+    (NHX.D.yian || []).forEach(function (y, yi) {
+      if (rel.length >= 4) return;
+      var ok = false;
+      if (c.d && y.d && String(c.d).slice(0, 10) === String(y.d).slice(0, 10)) ok = true;
+      if (c.dx && y.b && (String(y.b).indexOf(String(c.dx).slice(0, 4)) >= 0 || String(c.dx).indexOf(String(y.b).slice(0, 4)) >= 0)) ok = true;
+      if (ok) rel.push({ y: y, i: yi });
+    });
     if (rel.length) {
-      html += '<div class="dblock"><h3>相关全文医案</h3>' + rel.map(function (y) {
-        return '<div class="mini-case ylink" data-t="' + esc(y.t) + '"><div class="t">' + esc(y.t) + '</div><div class="m">' + esc(y.d || '') + ' · ' + esc(y.b || '') + '</div></div>';
+      html += '<div class="dblock"><h3>相关全文医案</h3>' + rel.map(function (r) {
+        return '<div class="mini-case ylink" data-t="' + esc(r.y.t) + '" data-i="' + r.i + '"><div class="t">' + esc(r.y.t) + '</div><div class="m">' + esc(r.y.d || '') + ' · ' + esc(r.y.b || '') + '</div></div>';
       }).join('') + '</div>';
     }
     /* 处方反查 */
@@ -72,7 +75,10 @@
       body: html,
       after: function (m) {
         $$('.ylink', m).forEach(function (el) {
-          el.addEventListener('click', function () { openYian(el.getAttribute('data-t')); });
+          el.addEventListener('click', function () {
+            var di = el.getAttribute('data-i');
+            openYian(el.getAttribute('data-t'), di !== null && di !== '' ? parseInt(di, 10) : undefined);
+          });
         });
         $$('.relf', m).forEach(function (el) {
           el.addEventListener('click', function () { if (NHX.openFormula) NHX.openFormula(el.getAttribute('data-n')); });
@@ -82,9 +88,15 @@
   }
   NHX.openCase = openCase;
 
-  /* ---------- 全文医案详情 ---------- */
-  function openYian(t) {
-    var y = (NHX.D.yian || []).filter(function (x) { return x.t === t; })[0];
+  /* ---------- 全文医案详情 ----------
+   * 用数据下标 index 定位，而非标题：410 篇中有 12 组同名（来诊原因、问诊、脉诊…），
+   * 仅凭标题只能取到第一条，且无法定位到用户点的那一条。
+   * 兼容旧调用：只传标题时按标题回退找第一条。 */
+  function openYian(t, idx) {
+    var arr = NHX.D.yian || [];
+    var y = null;
+    if (typeof idx === 'number' && idx >= 0 && idx < arr.length && (!t || arr[idx].t === t)) y = arr[idx];
+    if (!y) y = arr.filter(function (x) { return x.t === t; })[0];
     if (!y) { NHX.toast('未找到该医案'); return; }
     var html = '<div class="link-list" style="margin-bottom:14px">' +
       (y.d ? '<span class="tag blue">' + esc(y.d) + '</span>' : '') +
@@ -182,23 +194,30 @@
 
     function refresh() {
       var q = ys.q.trim().toLowerCase();
-      var rows = list.filter(function (y) {
-        if (ys.mer && String(y.m || '').indexOf(ys.mer) < 0) return false;
-        if (!q) return true;
-        return ((y.t || '') + ' ' + (y.b || '') + ' ' + (y.c || '')).toLowerCase().indexOf(q) >= 0;
+      var rows = [];
+      list.forEach(function (y, i) {
+        if (ys.mer && String(y.m || '').indexOf(ys.mer) < 0) return;
+        if (q && ((y.t || '') + ' ' + (y.b || '') + ' ' + (y.c || '')).toLowerCase().indexOf(q) < 0) return;
+        rows.push({ y: y, i: i });
       });
       $('#ycount', box).textContent = rows.length + ' / ' + list.length + ' 篇';
       var show = rows.slice(0, ys.limit);
-      $('#ylist', box).innerHTML = show.length ? show.map(function (y) {
+      $('#ylist', box).innerHTML = show.length ? show.map(function (r) {
+        var y = r.y;
         var snip = plain(y.c || '').replace(/^\*\*(日期|疾病|六经)\*\*：.*?(?=\S)/g, '').slice(0, 90);
-        return '<div class="case-row yrow" data-t="' + esc(y.t) + '">' +
+        return '<div class="case-row yrow" data-t="' + esc(y.t) + '" data-i="' + r.i + '">' +
           '<div class="h"><span class="dx">' + esc(y.t || '') + '</span>' +
             (y.d ? '<span class="dt">' + esc(y.d) + '</span>' : '') +
             (y.m ? '<span class="tag red" style="height:18px">' + esc(y.m) + '</span>' : '') +
             (y.b ? '<span class="tag amber" style="height:18px">' + esc(y.b) + '</span>' : '') + '</div>' +
           '<div class="f">' + esc(snip) + '</div></div>';
       }).join('') : '<div class="empty">没有符合条件的医案。</div>';
-      $$('.yrow', box).forEach(function (el) { el.addEventListener('click', function () { openYian(el.getAttribute('data-t')); }); });
+      $$('.yrow', box).forEach(function (el) {
+        el.addEventListener('click', function () {
+          var di = el.getAttribute('data-i');
+          openYian(el.getAttribute('data-t'), di !== null && di !== '' ? parseInt(di, 10) : undefined);
+        });
+      });
       var more = $('#ymore', box);
       if (rows.length > ys.limit) more.innerHTML = '<button class="btn" id="ymoreBtn">加载更多（还有 ' + (rows.length - ys.limit) + ' 篇）</button>';
       else more.innerHTML = '';
@@ -217,7 +236,7 @@
   NHX.pages.an = {
     title: '医案库',
     render: function (view, params, query) {
-      if (query && query.q) st.q = decodeURIComponent(query.q);
+      if (query && query.q) st.q = String(query.q);
       if (query && query.no) { st.q = ''; }
 
       view.innerHTML = '<div class="page-head"><div><h1>医案库 <span class="em">·</span> 倪师临证实录</h1>' +

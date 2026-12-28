@@ -197,3 +197,107 @@ app.css 已追加：.book-toc / .book-toc-list / .case-md / .chip.pick / .tag.bt
 - 注意：批量 for 循环并发截图会互相踩（四张同尺寸），必须逐条串行 + 每次独立 user-data-dir。
 - 已知可优化（非阻塞）：路线 B 医案句「倪师当时说」后文本被截断略突兀；可以不改。
 - 剩余：写 README.md；清理 build/shots、build/chrome-profile*、build/cp* 等临时目录（agent 自产物）；最终交付 index.html 给用户。
+
+
+## 进度（第五轮 · 按外部质检意见修复 · 已完成）
+按外部质检意见（保留全部功能/数据/界面，只修确定问题）逐项修复并实测：
+
+### 1. 否定语义识别（engine.js extractSymptoms，约 540-630 行）
+- 重写：新增 `NEG_TAIL` 后缀锚定正则 + `isNegated(text,startIdx)`——只有否定词紧贴症状前（中间只允许 也/都/又/还/并/是/怎么/太/很/有点 等虚词）才算否定；同义别名循环也逐位置判否定；返回数组挂 `.negated`（被否定的症状 keys）和 `.clauses`。
+- 不再用"往前 8 字内有否定词"的粗规则（会误伤"没汗脖子僵"里的 头项强痛）。
+- 别名新增：没有出汗/没出汗→无汗、没有胃口/不想吃饭→食不下、胸口闷/心口闷→胸闷、胸口痛/心口痛/胸口疼→胸痛。
+- 实测（node）："我没有发热，也不怕冷"→阳性空、否定[发热,恶寒]✓；"我不失眠，睡眠很好"→空✓；"没有胸痛，没有胸闷"→空、否定[胸痛,胸闷]✓，辨证 0 候选、不再出胸痹 66%；"不恶寒反恶热"→阳性✓；"口不渴"→阳性不渴✓；"小便不利"→阳性✓；"没有小便不利"→否定✓；"干咳无痰"→阳性干咳无痰✓；"怕冷没汗脖子僵"→恶寒,无汗,头项强痛✓（太阳伤寒 56%）；"没有发热，但是怕冷"→恶寒✓；"我从来不怕冷"→否定恶寒✓；"胸口不痛，就是闷"→阳性空。
+- diagnose 分值已用 Math.min(100,…) 封顶（engine.js:644），实测最高 100。
+
+### 2. 危重红线统一（engine.js + page-bianzheng.js + page-ask.js）
+- engine.js：`redlineHit` 导出为 `E.redlineHit`；新增 `stripNegated(t)` 先抹掉被否定的急症词（"没有胸痛，也没有胸闷"→不命中）；扩展覆盖：胸痛/胸闷 + 大汗/冷汗/放射/左臂/左肩/下颌/呼吸困难/喘不上气/面色苍白/晕厥/眼前发黑；卒中征象+突发；大出血/意识不清/昏迷/抽搐/剧烈腹痛/脉微欲绝/吐血/咳血/便血/呕血/黑便/持续高热；血压明显升高单列条目；胸痛+濒死/端坐呼吸；呼吸困难+口唇发紫/意识。新增 `E.REDL_DISC`（关键词初筛声明）。
+- 新增 `E.riskBySymptoms(keys)`：high = 脉微欲绝/神昏/（胸痛|胸闷）+汗出/胸痛+气短/胸闷+气短/腹痛拒按+腹痛 等；**单独「胸痛」也是 high**（自定义条目 `E.RL_CHEST`）；单独「胸闷」→ warn（`E.RL_CHEST_M`）；脉微欲绝/神昏/腹痛拒按/便脓血/呕吐+食不下→ warn。
+- page-bianzheng.js：文字识别提示「已按否定排除 X」；high → 结果区只显示 `.redline-box` 就医警示卡、不显示任何方剂（`$('#bzHbWrap').style.display='none'`）；warn → 结果顶部 `.redline-warn` 警示条（含无证型情况）；正常结果照旧。
+- page-ask.js：ask() 内先跑 `E.redlineHit(q)`，命中则**不加载资料、不调 API**，直接用 composeLocal 红线回答（实测 0.7s 返回、NHX.D 只有 stats）；answer 收尾抽成 `finish(ans)` 供两条路径共用。实测"胸口闷，出冷汗，喘不上气"→警示且无方剂；"突然半身不遂，说话不清"→卒中警示。
+- page-suc.js 红线面板加注：关键词初筛、不是完整急症识别系统，不适即就医/120。
+- app.css 末尾追加 `.redline-box` / `.redline-warn` 样式（走 --red/--amber 变量，深色主题同步）。
+
+### 3. 全局搜索（core.js palette）
+- 去掉 `hits.length<60` 早停：全量扫描评分 → `PER=12` 每类配额 + `LIMIT=45` 总上限 → 按类别分组渲染（order/grp，组头显示 `totals[t] 条`）。
+- 实测：输入「心」→ 组头 方剂 62 条 / 穴位 82 条 / 病名 5 条 / 本草 61 条，共 45 条，四类 .tag 齐全，无异常。
+
+### 4. URL 重复解码（4 处已改）
+- page-an.js（st.q=String(query.q)）、page-book.js（wantId=String(params[0])）、page-jing.js（q=String(query.q)）、page-xue.js（nm=String(params[0])）——parseHash 已解码，页面直接用。
+- 实测 #/an?q=100%25、#/xue/%E8%B6%B3%E4%B8%89%E9%87%8C、#/fang/%E6%A1%82%E6%9E%9D%E6%B1%A4 全部正常打开、无 URIError。
+
+### 5. 全文医案同名索引（page-an.js）
+- `openYian(t, idx)`：idx 为合法数字且 arr[idx].t===t 时按索引定位，否则回退按标题取第一条。
+- 三处调用点均传索引：关联全文医案 rel 用 `{y,i}`（forEach 下标）→ `.ylink[data-i]`；全文医案列表 rows 用 `{y,i}` → `.yrow[data-i]`；点击 parseInt 后传入。
+- 实测：410 篇中 12 组重复（84 条）；"06日期未知葛根汤症" 两条打开内容不同（646 vs 200 字）。
+
+### 6. 讲义复制全文（page-book.js）
+- 去掉 `slice(0,20000)`：`cleanMd(b.md)` 全文复制；>20000 字 toast 真实字数。
+- 实测：金匮要略23篇完整解读 → 复制 405,382 字，toast「已复制全文共 405,382 字」；讲义导航 21 篇。
+
+### 7. API 加固（page-ask.js + core.js）
+- callApi：AbortController + 45s 超时（超时 reject「接口超时（45 秒），已改用本地推理」），完成后 clearTimeout；失败 toast 后回落本地推理。
+- 设置面板：`#setClearKey` 清除密钥按钮（清空 apiKey、useApi=false、保存并 toast）；保存时校验地址——须 http(s)://、非本机须 https://（http://localhost / 127.0.0.1 / [::1] 例外）、格式不完整不保存。实测 ftp 地址与 http 外网地址均被拒，https 合法地址保存成功。
+
+### 8. 回归验证
+- `node --check assets/*.js` 全通过。
+- 无头 Chrome（CDP 驱动，1439 宽）逐路由：home / bianzheng / fang / ben / xue / jing / an / book / suc / ask 标题正常、无「加载失败/URIError」、无控制台异常。
+- 辨证页：单勾胸痛 → redline 卡、无方剂；胸痛+汗出 → redline 卡、无方剂；单勾胸闷 → warn 条 + 正常方剂；恶寒+无汗+头项强痛+脉浮 → 太阳伤寒 56% 麻黄汤正常出方。
+
+### 遗留/说明（未做，不影响使用）
+- 问答首载约 10MiB：仅红线命中时跳过加载；正常提问仍全量加载（受静态 file:// 限制，未做按需拆分）。
+- 搜索索引：palette 仍每次全量扫描（314+463+401+48 条，性能可接受）。
+- 手机端优化未做。
+- 临时文件：build/.cd1、build/.cdp-profile、build/shots/*.html|err 为测试产物，交付前清理。
+- 倪海厦.zip 需用最新 assets 重新打包。
+
+## 第六轮 · 按第二份质检意见修复（进行中）
+1. engine.js 症状解析重构：删除 NEG_RE/NEG_TAIL/isNegated/stripNegated 旧函数；新增
+   splitClauses()（按标点+转折词 但/不过/只是/却/然而… 切小句）、NEG_WORDS 否定词表、
+   TAIL_NEG 后置否定正则（「A、B、C 都没有」）、matchAt/matchNeg/scanText 扫描器、
+   SYM_ALIAS 别名表、symWords() 词表缓存（键名+别名，长词优先）。
+   extractSymptoms = scanText(raw, symWords()) → 阳性/否定分开，neg 从 hits 剔除，挂 .negated/.clauses。
+   matchNeg 单字否定需后接症状词；NOT_NEG_NEXT 排除 不错/不少/不但/不过/不管/不论/不停/不断/无论 等。
+   实测通过：没有胸闷、胸痛→[]；没有发热、恶寒→[]；没有胸闷和胸痛→[]；胸痛、胸闷都没有→[]；
+   没有胸闷、胸痛和大汗→[]（不再误触发红线）；不发热不恶寒→[]；胸口不痛，就是闷→[]；
+   没有胸痛但是胸闷→阳性[胸闷] neg[胸痛]；干咳无痰/不恶寒反恶热/口不渴/小便不利/没有小便不利 均正确；
+   我怕冷没汗脖子僵→恶寒,无汗,头项强痛。无回归。
+2. engine.js 统一安全入口 E.safetyText(q) / E.riskBySymptoms(keys) → classifyRisk(f,text)：
+   RISK_GROUPS（chest/chestm/sweat/rad/breath/shortness/syncope/stroke/acute/sudden），走 scanText 判否定；
+   规则：胸痛→high（RL_CHEST，合并汗/放射/呼吸困难/气短/晕厥→redlines[0]）；
+   胸闷→high（RL_CHEST_M，合并汗/呼吸困难/气短/晕厥→redlines[0]）；卒中征象→high（不再要求「突然」）；
+   呼吸困难→high（RL_DYSPNEA，合并晕厥/突然→redlines[0]）；大出血等→high redlines[2]；晕厥→high；
+   warnKey（腹痛拒按/呕吐+食不下/便脓血）→warn；血压高→RL_BP high。
+   E.redlineHit(q) 兼容旧接口 = safetyText 为 high 时返回条目。新增 E.RL_DYSPNEA / E.RL_BP。
+   实测：我突然胸痛→high(胸痛)；我胸痛→high；我突然胸闷→high(胸闷)；我呼吸困难→high(呼吸困难)；
+   胸痛伴出汗→redlines[0]；没有胸闷、胸痛和大汗→不触发。
+3. page-ask.js callApi 重写：Promise + settled 标志 + ok()/fail() 单次结算；
+   fetch→then(r.ok check)→then(json choices/message/content)→then(ok, fail)；异常全部 reject，不再悬挂；
+   超时定时器总是设置（无 AbortController 也能超时）；!c||!String(c).trim() → throw '接口无有效内容'。
+   用 node 模拟 8 种响应全部通过：正常/choices空/缺message/content空/HTTP500/json解析失败/网络拒绝/超时/老浏览器超时。
+4. core.js: PER=12 LIMIT 45→48（四类×12）。
+5. composeLocal 红线分支改调 E.redlineHit(q)，并新增 warn 级提示（E.safetyText warn → 文首 ⚠️ 先排除急症 引用行）。
+
+### 收尾验证（第六轮完成）
+- `node --check assets/*.js` 全部 12 个文件通过；全站无 NEG_RE/isNegated/stripNegated 引用。
+  page-ask.js 只调用 E0.redlineHit(q)；page-bianzheng.js 只调用 E.riskBySymptoms(keys)；page-suc.js 的「红线与心法」沿用 E.redlines。
+- 无头 Chrome 逐路由 dump-dom：home/bianzheng/fang/ben/xue/jing/an/book/suc/ask 全部正常，无控制台错误。
+- CDP 真实点击回归：
+  1) 辨证页单勾「胸痛」→ redline 卡「⚠️ 先别辨证，先看这个 / 胸痛…」；#bzHbWrap 隐藏；结果区不含方名（hasFormula=false）。
+  2) 辨证页文本「没有胸闷、胸痛和大汗，就是有点咳嗽」→ 提示「识别到 1 项：咳嗽 ｜ 已按否定排除 2 项：胸闷、胸痛」，无 redline。
+  3) 辨证页文本「我怕冷，没汗，脖子僵硬」→ 太阳伤寒·麻黄汤证 56%，正常出方，无 redline。
+  4) 问答页「我突然胸痛」→ 本地警示（不加载资料、不调远程、无方名）。
+  5) 全局搜索「心」→ 方剂 62 / 本草 61 / 穴位 82 / 病名 5 四类全出现，总数 52 条（palette 分组头：方剂 62 条 等）。
+- 辨证页文案由「这种组合」改为「这样的症状（哪怕只出现一项）」以匹配单一危险信号也拦截的新逻辑。
+- 设置面板 note 补：「密钥仅保存在本机浏览器 localStorage，**以明文形式保存、未加密**，请勿在公用电脑上保存；不使用时可用上方「清除密钥」按钮立即移除。」
+- 重新打包 倪海厦.zip（36 文件，index.html + assets/ + data/）。
+
+### 补充（第六轮）：否定句的检索词清理
+- 新增 E.searchText(q)：仅在句子里确实存在「被否定的症状」时才动手——
+  前置否定（没有胸闷、胸痛和大汗 → 剔除被否定段，口语填充词去掉，剩「咳嗽」）；
+  后置否定（胸痛、胸闷都没有 → 整小句丢弃）；
+  转折词保留阳性一侧（没有胸痛但是胸闷 → 检索「胸闷」）。
+  全部被否定 → 返回空串，E.search 得到 0 条，不再拿被否定词去检索答案。
+  无否定症状的普通提问原样返回，检索效果与改前完全一致。
+- E.search 入口改为 q = E.searchText(q)。
+- 结果：『没有胸闷、胸痛和大汗，就是有点咳嗽』改前查到任脉经穴（跑偏），改后命中「咳嗽」相关 4 方 6 条文，问答给出小青龙汤方向且不触发红线。
+- README.md 增补：密钥「明文保存、未加密」与「关键词初筛不是完整急症识别系统」两段提示（README 不进 zip，随目录一起交付）。

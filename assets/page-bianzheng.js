@@ -90,13 +90,21 @@
       $('#bzParse', view).addEventListener('click', function () {
         var t = $('#bzText', view).value;
         var hits = E.extractSymptoms(t);
-        if (!hits.length) { NHX.toast('没有识别到症状，请从下方手动勾选'); return; }
+        var negs = hits.negated || [];
+        if (!hits.length && !negs.length) { NHX.toast('没有识别到症状，请从下方手动勾选'); return; }
+        if (!hits.length && negs.length) {
+          $('#bzParseHint', view).textContent = '你写的都是否定：' + negs.join('、') + '（已按“没有”排除，未勾选）';
+          NHX.toast('只识别到否定表达，已排除：' + negs.join('、'));
+          return;
+        }
         hits.forEach(function (k) {
           pick[k] = true;
           var c = $('#bzGroups .chip[data-k="' + k.replace(/"/g, '\\"') + '"]', view);
           if (c) c.classList.add('on');
         });
-        $('#bzParseHint', view).textContent = '识别到 ' + hits.length + ' 项：' + hits.join('、');
+        $('#bzParseHint', view).textContent = '识别到 ' + hits.length + ' 项：' + hits.join('、') +
+          (negs.length ? '　｜　已按否定排除 ' + negs.length + ' 项：' + negs.join('、') : '');
+        if (negs.length) NHX.toast('已按否定排除：' + negs.join('、'));
         update();
       });
 
@@ -126,8 +134,21 @@
           return;
         }
         var d = E.diagnose(keys); lastDiag = d;
+        /* ---- 危重红线前置：先看有没有高风险组合，再谈辨证 ---- */
+        var risk = E.riskBySymptoms ? E.riskBySymptoms(keys) : null;
+        if (risk && risk.level === 'high') {
+          box.innerHTML = '<div class="redline-box"><div class="rl-k">⚠️ 先别辨证，先看这个</div>' +
+            '<div class="rl-t">' + esc(risk.r.t) + '</div>' +
+            '<div class="rl-d">' + esc(risk.r.d) + '</div>' +
+            '<p class="rl-p">这样的症状（哪怕只出现一项），不是在家里抓药能处理的。先把人送急诊，该打 120 就打 120，命保住再谈调理。</p>' +
+            '<p class="rl-p">已选症状里有 <b>' + esc(keys.join('、')) + '</b>，对应的方剂推荐先不显示——等医生排除急症之后，再来辨证开方也不迟。</p>' +
+            '<div class="rl-n">' + esc(E.REDL_DISC || '') + '　<a href="#/ask" class="linkbtn">去问倪师</a></div></div>';
+          $('#bzHbWrap', view).style.display = 'none';
+          return;
+        }
+        var warnHtml = risk ? '<div class="redline-warn"><b>⚠️ 先排除急症</b>：' + esc(risk.r.t) + ' —— ' + esc(risk.r.d) + '</div>' : '';
         if (!d.cands.length) {
-          box.innerHTML = '<div class="empty-res"><b>暂未匹配到典型证型</b>这些症状组合不在 34 个常见证型里。<br>建议补充脉象、舌象，或减少不典型症状后重试。<br>也可以直接去「倪师问答」贴出你的问题。</div>';
+          box.innerHTML = '<div class="empty-res">' + warnHtml + '<b>暂未匹配到典型证型</b>这些症状组合不在 34 个常见证型里。<br>建议补充脉象、舌象，或减少不典型症状后重试。<br>也可以直接去「倪师问答」贴出你的问题。</div>';
           return;
         }
         /* 六经聚合排序 */
@@ -139,7 +160,7 @@
         var liuTop = ls.length ? ls[0] : [top.p.liu, 0];
         var meta = E.liuMap[liuTop[0]] || null;
 
-        var html = '<div class="result-main">' +
+        var html = '<div class="result-main">' + warnHtml +
           '<div class="res-jing"><div class="big">' + esc(top.p.liu) + '</div>' +
           '<div class="sub">最高匹配：<b>' + esc(top.p.name) + '</b><br>匹配度 ' + top.score + ' / 100</div></div>' +
           '<div class="scorebar"><i style="width:' + top.score + '%"></i></div>' +

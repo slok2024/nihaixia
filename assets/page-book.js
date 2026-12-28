@@ -73,7 +73,11 @@
       });
     });
     var cp = $('#bookCopy', reader);
-    if (cp) cp.addEventListener('click', function () { NHX.copy(String(b.md).slice(0, 20000)); });
+    if (cp) cp.addEventListener('click', function () {
+      var full = cleanMd(b.md);
+      NHX.copy(full);
+      if (full.length > 20000) NHX.toast('已复制全文共 ' + full.length.toLocaleString() + ' 字');
+    });
 
     /* 导航高亮 */
     $$('.book-nav a').forEach(function (a) { a.classList.toggle('on', a.getAttribute('data-id') === curId); });
@@ -82,7 +86,7 @@
   NHX.pages.book = {
     title: '讲义全集',
     render: function (view, params) {
-      var wantId = params && params[0] ? decodeURIComponent(params[0]) : '';
+      var wantId = params && params[0] ? String(params[0]) : '';
       view.innerHTML = '<div class="page-head"><div><h1>讲义全集 <span class="em">·</span> 倪海厦人纪原典</h1>' +
         '<p>伤寒论、金匮要略、黄帝内经、针灸、神农本草经、演讲心法与重症专辑，共约 150 万字讲义全文。左侧目录，右侧精读；支持目录锚点。</p></div>' +
         '<span class="tag plum">约 150 万字</span></div>' +
