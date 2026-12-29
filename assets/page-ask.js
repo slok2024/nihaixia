@@ -279,7 +279,7 @@
           finish(rlAns);
           return;
         }
-        NHX.load('formulas', 'cases', 'yian', 'c_shanghan', 'c_jingui', 'c_neijing', 'c_bencao', 'c_zhenjiu', 'c_guji')
+        NHX.load('formulas', 'cases', 'yian', 'c_shanghan', 'c_jingui', 'c_neijing', 'c_bencao', 'c_zhenjiu', 'c_guji', 'fenshui', 'fpat', 'oral')
           .then(function () {
             var E = NHX.engine;
             var res = E.search(q);

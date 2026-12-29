@@ -9,6 +9,8 @@
   var TABS = [
     { k: 'liu', n: '六经开阖枢' },
     { k: 'six', n: '辨证公式' },
+    { k: 'fsl', n: '分水岭问诊' },
+    { k: 'fpat', n: '方证对照' },
     { k: 'pulses', n: '脉舌速查' },
     { k: 'yanbing', n: '真寒假热' },
     { k: 'hebing', n: '合病并病' },
@@ -40,6 +42,68 @@
     if (k === 'six') {
       var md = (D.distilled || {}).six || '';
       return '<div class="reader"><div class="md">' + NHX.md2html(md) + '</div></div>';
+    }
+    if (k === 'fsl') {
+      var f = D.fenshui || {};
+      var fs = E.fenShui(), tp = E.fslTopic(), sc = E.sixChan(), tm = E.termMap(), bg = E.beginnerQ();
+      if (!fs.length) return '<div class="empty">分水岭数据未载入</div>';
+      var h1 = '<div class="note" style="margin-bottom:10px;line-height:1.9">' + esc(f.note || '') + '</div>' +
+        tbl(['主诉', '先问这一句', '分水岭去向'],
+          fs.map(function (x) { return ['<b>' + esc(x.s) + '</b>', esc(x.q), '<span class="tag jade">' + esc(x.m) + '</span>']; })) +
+        '<div class="nohit-tip" style="margin-top:10px">' + esc((f.boundary || '')) + '</div>';
+      var h2 = tp.length ? tp.map(function (t, i) {
+        var risk = (t.risk || []).length ? '<div class="fsl-risk">⚠️ ' + esc(t.risk.join(' ')) + '</div>' : '';
+        return '<div class="big-formula">' +
+          '<b style="font-family:var(--font-serif);font-size:16px">' + (i + 1) + '. ' + esc(t.t) + '</b>' +
+          (t.ask && t.ask.length ? '<div style="margin-top:6px"><span class="fsl-k">必须问</span>' + t.ask.map(function (x) { return '<span class="fsl-i">' + esc(x) + '</span>'; }).join('') + '</div>' : '') +
+          (t.rule && t.rule.length ? '<div style="margin-top:4px"><span class="fsl-k">课程辨法</span>' + t.rule.map(function (x) { return '<div class="small" style="color:var(--ink-2);line-height:1.85">· ' + esc(x) + '</div>'; }).join('') + '</div>' : '') +
+          (t.avoid && t.avoid.length ? '<div style="margin-top:4px"><span class="fsl-k">禁忌</span>' + t.avoid.map(function (x) { return '<div class="small" style="color:var(--amber);line-height:1.85">· ' + esc(x) + '</div>'; }).join('') + '</div>' : '') +
+          risk + '</div>';
+      }).join('') : '';
+      var h3 = sc.length ? sc.map(function (x) {
+        return '<div class="big-formula">' +
+          '<b style="font-family:var(--font-serif);font-size:17px">' + esc(x.k) + '</b> <span class="tag line">' + esc(x.pos) + '</span>' +
+          '<div class="small" style="margin-top:5px"><b>提纲</b>：' + esc(x.major) + '</div>' +
+          '<div class="small" style="margin-top:3px"><b>主方</b>：' + esc(x.fd) + '</div>' +
+          '<div class="small" style="margin-top:3px"><b>禁忌</b>：' + esc(x.avoid) + '</div>' +
+          (x.grab && x.grab.length ? '<div style="margin-top:5px"><span class="fsl-k">核心抓手</span>' + x.grab.map(function (g) { return '<div class="small" style="color:var(--ink-2);line-height:1.85">· ' + esc(g) + '</div>'; }).join('') + '</div>' : '') +
+          (x.idea && x.idea.length ? '<div style="margin-top:5px"><span class="fsl-k">倪师心法</span>' + x.idea.map(function (g) { return '<div class="small" style="color:var(--ink-2);line-height:1.85">· ' + esc(g) + '</div>'; }).join('') + '</div>' : '') +
+          (x.ask && x.ask.length ? '<div style="margin-top:5px"><span class="fsl-k">必须追问</span><div class="small" style="color:var(--ink-2);line-height:1.85">' + x.ask.map(function (g) { return '· ' + esc(g); }).join('<br>') + '</div></div>' : '') +
+          ((x.risk && x.risk.length) ? '<div class="fsl-risk">⚠️ ' + esc(x.risk.join(' ')) + '</div>' : '') +
+          '</div>';
+      }).join('') : '';
+      var h4 = bg.length ? tbl(['你说的白话说', '医生会先问', '最可能的方向'],
+          bg.map(function (b) { return ['<b>' + esc(b[0]) + '</b>', esc(b[1]), '<span class="tag jade">' + esc(b[2]) + '</span>']; })) : '';
+      var h5 = Object.keys(tm).length ? '<div class="fsl-terms">' + Object.keys(tm).map(function (t) {
+        return '<div class="fsl-term"><b>' + esc(t) + '</b>' + esc(tm[t]) + '</div>';
+      }).join('') + '</div>' : '';
+      return panel('分水岭问诊 · 主诉 → 先问一句', '12 组 · 一开口就能分到哪一经', h1) +
+        panel('十张主题卡 · 必须问 / 课程辨法 / 禁忌 / 高风险', '', h2) +
+        panel('六经核心抓手', '每经一页', h3) +
+        panel('白话问法对照', '17 条常见说法 → 医生会先问什么', h4) +
+        panel('术语翻译', '', h5) +
+        '<div class="disclaim">⚠️ 本内容仅用于中医学习与学术研究，不构成医疗诊断、处方或个体化治疗建议。身体不适请咨询执业中医师辨证开方；急性危重症请立即送医。</div>';
+    }
+    if (k === 'fpat') {
+      var fp = D.fpat || {};
+      var gs = E.formulaPat();
+      if (!gs.length) return '<div class="empty">方证对照数据未载入</div>';
+      var body = '<div class="note" style="margin-bottom:10px;line-height:1.9">' + esc(fp.note || '') + '</div>' +
+        gs.map(function (g) {
+          return panel(g.g, g.rows.length + ' 方', tbl(['方剂', '课程方证', '鉴别点', '课次'],
+            g.rows.map(function (r) {
+              return ['<b>' + esc(r[0]) + '</b>', esc(r[1]), '<span class="small">' + esc(r[2]) + '</span>', '<span class="tag line">' + esc(r[3]) + '</span>'];
+            })));
+        }).join('');
+      var hr = E.highRiskF().map(function (x) {
+        return '<div class="big-formula"><b style="color:var(--red);font-family:var(--font-serif)">' + esc(x.t) + '</b>' +
+          '<div style="margin-top:5px">' + (x.items || []).map(function (n) { return '<span class="tag red">' + esc(n) + '</span>'; }).join(' ') + '</div>' +
+          '<div class="small muted" style="margin-top:5px">' + esc(x.note || '') + '</div></div>';
+      }).join('');
+      return body +
+        panel('高风险方剂提示', '遇到以下方名或病机，必须加重安全提示', hr) +
+        '<div class="quote" style="border-left-color:var(--red);background:var(--red-bg)"><b style="color:var(--red)">标准安全句</b><div style="margin-top:5px">' + esc(fp.safe || '') + '</div></div>' +
+        '<div class="disclaim" style="margin-top:14px">⚠️ 本内容仅用于中医学习与学术研究，不构成医疗诊断、处方或个体化治疗建议。身体不适请咨询执业中医师辨证开方；急性危重症请立即送医。</div>';
     }
     if (k === 'pulses') {
       var p = tbl(['脉象', '主病', '说明'], E.pulses.map(function (x) { return ['<b>' + esc(x[0]) + '</b>', esc(x[1]), esc(x[2])]; }));
@@ -93,15 +157,19 @@
       '<div class="disclaim">⚠️ 本内容仅用于中医学习与学术研究，不构成医疗诊断、处方或个体化治疗建议。身体不适请咨询执业中医师辨证开方；急性危重症请立即送医。</div></div>';
   }
 
-  function need(k) { return (k === 'six' || k === 'acu' || k === 'dose' || k === 'exp') ? ['distilled'] : []; }
+  function need(k) {
+    if (k === 'fsl') return ['fenshui'];
+    if (k === 'fpat') return ['fpat'];
+    return (k === 'six' || k === 'acu' || k === 'dose' || k === 'exp') ? ['distilled'] : [];
+  }
 
   NHX.pages.suc = {
     title: '心法速查',
     render: function (view, params, query) {
       if (query && query.t && TABS.some(function (t) { return t.k === query.t; })) cur = query.t;
       view.innerHTML = '<div class="page-head"><div><h1>心法速查 <span class="em">·</span> 临证一页纸</h1>' +
-        '<p>把倪师讲稿里最常用的口诀、公式、红线、脉舌、剂量抽出来，一页看完。{ 六经开阖枢 · 辨证公式 · 脉舌 · 真寒假热 · 合病并病 · 感冒六方 · 红线心法 · 针灸 · 剂量 · 经验 }</p></div>' +
-        '<span class="tag jade">10 组速查</span></div>' +
+        '<p>把倪师讲稿里最常用的口诀、公式、红线、脉舌、剂量抽出来，一页看完。{ 六经开阖枢 · 辨证公式 · 分水岭问诊 · 方证对照 · 脉舌 · 真寒假热 · 合病并病 · 感冒六方 · 红线心法 · 针灸 · 剂量 · 经验 }</p></div>' +
+        '<span class="tag jade">12 组速查</span></div>' +
         '<div class="src-tabs" id="sucTabs"></div><div id="sucBody"><div class="empty">正在载入…</div></div>';
 
       var tabsBox = $('#sucTabs', view), bodyBox = $('#sucBody', view);

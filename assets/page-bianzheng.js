@@ -63,6 +63,10 @@
           var k = c.getAttribute('data-k');
           if (pick[k]) { delete pick[k]; c.classList.remove('on'); }
           else { pick[k] = true; c.classList.add('on'); }
+          /* 同步回文本框：把所有已选症状拼成一句话 */
+          var sel = Object.keys(pick);
+          var ta = $('#bzText', view);
+          if (ta) ta.value = sel.join('、');
           update();
         });
       });
@@ -87,11 +91,25 @@
         pick = {}; $$('#bzGroups .chip', view).forEach(function (c) { c.classList.remove('on'); });
         $('#bzText', view).value = ''; update();
       });
+      /* 分水岭数据不载入也能辨证，先悄悄载着；点识别失败时才等它 */
+      if (NHX.load && !(NHX.D && NHX.D.fenshui)) { try { NHX.load('fenshui'); } catch (eL) {} }
+
       $('#bzParse', view).addEventListener('click', function () {
         var t = $('#bzText', view).value;
         var hits = E.extractSymptoms(t);
         var negs = hits.negated || [];
-        if (!hits.length && !negs.length) { NHX.toast('没有识别到症状，请从下方手动勾选'); return; }
+        if (!hits.length && !negs.length) {
+          if (!String(t || '').trim()) { NHX.toast('先写一句你的情况，再点识别'); return; }
+          var go = function () {
+            var h2 = E.extractSymptoms(t);
+            NHX.toast('暂时没认出具体症状，下面给了几条自查线索');
+            showNoHit(t, h2);
+          };
+          if (NHX.D && NHX.D.fenshui) go();
+          else if (NHX.load) NHX.load('fenshui').then(go, go);
+          else go();
+          return;
+        }
         if (!hits.length && negs.length) {
           $('#bzParseHint', view).textContent = '你写的都是否定：' + negs.join('、') + '（已按“没有”排除，未勾选）';
           NHX.toast('只识别到否定表达，已排除：' + negs.join('、'));
@@ -102,6 +120,8 @@
           var c = $('#bzGroups .chip[data-k="' + k.replace(/"/g, '\\"') + '"]', view);
           if (c) c.classList.add('on');
         });
+        var ta = $('#bzText', view);
+        if (ta) ta.value = Object.keys(pick).join('、');
         $('#bzParseHint', view).textContent = '识别到 ' + hits.length + ' 项：' + hits.join('、') +
           (negs.length ? '　｜　已按否定排除 ' + negs.length + ' 项：' + negs.join('、') : '');
         if (negs.length) NHX.toast('已按否定排除：' + negs.join('、'));
@@ -148,7 +168,25 @@
         }
         var warnHtml = risk ? '<div class="redline-warn"><b>⚠️ 先排除急症</b>：' + esc(risk.r.t) + ' —— ' + esc(risk.r.d) + '</div>' : '';
         if (!d.cands.length) {
-          box.innerHTML = '<div class="empty-res">' + warnHtml + '<b>暂未匹配到典型证型</b>这些症状组合不在 34 个常见证型里。<br>建议补充脉象、舌象，或减少不典型症状后重试。<br>也可以直接去「倪师问答」贴出你的问题。</div>';
+          var rawQ = ($('#bzText', view) && $('#bzText', view).value) || '';
+          var sg2 = (E.suggest ? E.suggest(keys.join(' ') + ' ' + rawQ) : []) || [];
+          var h2 = '<div class="empty-res nohit"><b>暂未匹配到典型证型</b>' +
+            '<div class="small" style="margin:8px 0 12px;color:var(--ink-2);line-height:1.85">已选：<i>' + esc(keys.join('、')) + '</i><br>' +
+            '这套症状组合不在 35 个常见证型里。可以再补几项（脉象、舌象、出汗、口渴、大小便），或者先把主治那一头对清楚。</div>';
+          if (sg2.length) {
+            h2 += '<div class="nohit-t">按分水岭自查 · 先分清这几组</div><div class="nohit-list">' +
+              sg2.map(function (x) { return '<div class="nohit-row"><b>' + esc(x.s) + '</b><span>' + esc(x.q) + '</span><em>' + esc(x.m) + '</em></div>'; }).join('') + '</div>';
+          }
+          h2 += '<div class="nohit-act"><button class="btn xs" data-goto="fsl">' + icon('book') + ' 看「分水岭问诊」全部 12 组</button>' +
+            '<button class="btn xs" data-goto="ask">' + icon('ask') + ' 直接去问倪师</button></div></div>';
+          box.innerHTML = h2;
+          $$('[data-goto]', box).forEach(function (b) {
+            b.addEventListener('click', function () {
+              var k = b.getAttribute('data-goto');
+              if (k === 'ask') NHX.go('#/ask?q=' + encodeURIComponent(keys.join(' ').slice(0, 60)));
+              else NHX.go('#/suc?t=fsl');
+            });
+          });
           return;
         }
         /* 六经聚合排序 */
@@ -241,6 +279,37 @@
             return '<div class="clause"><b style="color:var(--red)">' + esc(h.a) + ' + ' + esc(h.b) + ' → ' + esc(h.f) + '</b><br><span class="small muted">' + esc(h.note) + '</span></div>';
           }).join('');
         } else hbw.style.display = 'none';
+      }
+
+      /* 一个症状都没识别出来：别只弹一句提示，给出分水岭自查线索 + 可直接点的推荐问法 */
+      function showNoHit(text, hits) {
+        var box = $('#bzRes', view);
+        var sg = (hits && hits.suggest) || [], ask = (hits && hits.suggestAsk) || [];
+        var h = '<div class="empty-res nohit"><b>没认出来？换个说法再试试</b>' +
+          '<div class="small" style="margin:8px 0 12px;color:var(--ink-2);line-height:1.9">你写的是：<i>' + esc(String(text).slice(0, 80)) + '</i><br>' +
+          '程序靠「症状词 + 日常说法」来认，太笼统的话（比如「不舒服」「不得劲」）认不出来。照着下面的分水岭句式补一句就行。</div>';
+        if (ask.length) {
+          h += '<div class="nohit-t">这几句最接近你的说法，点一句看该怎么问</div><div class="nohit-list">' +
+            ask.map(function (x) { return '<div class="nohit-row"><b>' + esc(x.a) + '</b><span>' + esc(x.q) + '</span><em>' + esc(x.m) + '</em></div>'; }).join('') + '</div>';
+        }
+        if (sg.length) {
+          h += '<div class="nohit-t">按分水岭自查 · 先分清这几组</div><div class="nohit-list">' +
+            sg.map(function (x) { return '<div class="nohit-row"><b>' + esc(x.s) + '</b><span>' + esc(x.q) + '</span><em>' + esc(x.m) + '</em></div>'; }).join('') + '</div>';
+        }
+        if (!sg.length && !ask.length) {
+          h += '<div class="nohit-t">可以照着这个顺序讲一遍</div>' +
+            '<div class="nohit-tip">① 最难受的是哪里（头、胸、肚子、手脚…）　② 怕冷还是怕热　③ 有汗没汗<br>④ 口渴不渴、想喝热水还是冷水　⑤ 大便怎样（干、稀、几天一次）　⑥ 小便颜色<br>⑦ 睡眠怎样　⑧ 舌苔颜色厚薄、脉象（会的话）</div>';
+        }
+        h += '<div class="nohit-act"><button class="btn xs" data-goto="fsl">' + icon('book') + ' 看「分水岭问诊」全部 12 组</button>' +
+          '<button class="btn xs" data-goto="ask">' + icon('ask') + ' 直接去问倪师</button></div></div>';
+        box.innerHTML = h;
+        $$('[data-goto]', box).forEach(function (b) {
+          b.addEventListener('click', function () {
+            var k = b.getAttribute('data-goto');
+            if (k === 'ask') NHX.go('#/ask?q=' + encodeURIComponent(String(text).slice(0, 60)));
+            else NHX.go('#/suc?t=fsl');
+          });
+        });
       }
 
       /* 点击其他候选：弹出该证型详情的简化抽屉 */

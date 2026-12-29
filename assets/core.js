@@ -12,7 +12,8 @@
     c_shanghan: 'classics_shanghan.js', c_jingui: 'classics_jingui.js', c_neijing: 'classics_neijing.js',
     c_bencao: 'classics_bencao.js', c_zhenjiu: 'classics_zhenjiu.js', c_guji: 'classics_guji.js',
     m_shanghan: 'mod_shanghan.js', m_jingui: 'mod_jingui.js', m_neijing: 'mod_neijing.js',
-    m_zhenjiu: 'mod_zhenjiu.js', m_talks: 'mod_talks.js'
+    m_zhenjiu: 'mod_zhenjiu.js', m_talks: 'mod_talks.js',
+    fenshui: 'fenshui.js', fpat: 'fpat.js', oral: 'oral.js'
   };
   NHX.FILES = FILES;
 
@@ -330,12 +331,26 @@
     function doSearch() {
       var q = input.value.trim().toLowerCase();
       if (!q) { list.innerHTML = '<div class="pal-empty">输入关键字开始搜索<br><span style="font-size:12px">如：桂枝 ｜ 太阳病 ｜ 失眠 ｜ 足三里</span></div>'; cur = []; return; }
+      /* 搜索词扩展：利用引擎里的同义词/别名表，让"厌食"也能搜到"食不下""小建中汤"等 */
+      var qs = [q];
+      if (NHX.engine && NHX.engine.searchExpand) {
+        NHX.engine.searchExpand(input.value.trim()).forEach(function (x) {
+          var xl = x.toLowerCase();
+          if (xl !== q && qs.indexOf(xl) < 0) qs.push(xl);
+        });
+      }
       /* 先全量扫描完成评分，再做类别配额与排序，避免某一类占满名额导致后面的类目漏检 */
       var hits = [];
       for (var i = 0; i < items.length; i++) {
         var it = items[i];
         var nm = String(it.n).toLowerCase();
-        var sc = nm.indexOf(q) === 0 ? 3 : (nm.indexOf(q) >= 0 ? 2 : (String(it.s).toLowerCase().indexOf(q) >= 0 ? 1 : 0));
+        var sc = 0;
+        for (var qi = 0; qi < qs.length; qi++) {
+          var qq = qs[qi];
+          var s = nm.indexOf(qq) === 0 ? 3 : (nm.indexOf(qq) >= 0 ? 2 : (String(it.s).toLowerCase().indexOf(qq) >= 0 ? 1 : 0));
+          if (s > sc) sc = s;
+          if (sc === 3) break;
+        }
         if (sc) hits.push({ sc: sc, it: it });
       }
       if (!hits.length) { list.innerHTML = '<div class="pal-empty">没有找到「' + esc(q) + '」，试试别的关键字</div>'; cur = []; return; }
